@@ -1,78 +1,99 @@
-﻿"use client";
+"use client";
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { TIMER_STORAGE_KEY } from "@/lib/constants";
+import { DEFAULT_POMODORO, TIMER_STORAGE_KEY } from "@/lib/constants";
+import { createId } from "@/lib/id";
 import type { PomodoroSessionType } from "@/types/entities";
 
-type PomodoroState = {
+type TimerConfig = {
   mode: PomodoroSessionType;
   durationMinutes: number;
-  remainingSeconds: number;
-  running: boolean;
-  startedAt: string | null;
   linkedSubjectId: string | null;
   linkedAssignmentId: string | null;
-  startTimer: (payload: {
-    mode: PomodoroSessionType;
-    durationMinutes: number;
-    linkedSubjectId?: string | null;
-    linkedAssignmentId?: string | null;
-  }) => void;
-  configureTimer: (payload: {
-    mode?: PomodoroSessionType;
-    durationMinutes?: number;
-    linkedSubjectId?: string | null;
-    linkedAssignmentId?: string | null;
-  }) => void;
-  tick: () => void;
-  pause: () => void;
-  reset: () => void;
 };
+
+type TimerProgress = {
+  remainingSeconds: number;
+  running: boolean;
+  /** Wall-clock finish time while running. The countdown follows this, not the number of ticks. */
+  endsAt: number | null;
+  startedAt: string | null;
+  sessionId: string | null;
+};
+
+type PomodoroState = TimerConfig &
+  TimerProgress & {
+    startTimer: (config: Partial<TimerConfig>) => void;
+    linkTimer: (links: Partial<Pick<TimerConfig, "linkedSubjectId" | "linkedAssignmentId">>) => void;
+    tick: () => void;
+    pause: () => void;
+    resume: () => void;
+    reset: () => void;
+  };
+
+function secondsUntil(endsAt: number) {
+  return Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+}
+
+function idle(durationMinutes: number): TimerProgress {
+  return { remainingSeconds: durationMinutes * 60, running: false, endsAt: null, startedAt: null, sessionId: null };
+}
 
 export const usePomodoroStore = create<PomodoroState>()(
   persist(
     (set, get) => ({
       mode: "work",
-      durationMinutes: 25,
-      remainingSeconds: 25 * 60,
-      running: false,
-      startedAt: null,
+      durationMinutes: DEFAULT_POMODORO.work,
       linkedSubjectId: null,
       linkedAssignmentId: null,
-      startTimer: ({ mode, durationMinutes, linkedSubjectId, linkedAssignmentId }) =>
+      ...idle(DEFAULT_POMODORO.work),
+      startTimer: (config) => {
+        const durationMinutes = config.durationMinutes ?? get().durationMinutes;
         set({
-          mode,
+          ...config,
           durationMinutes,
           remainingSeconds: durationMinutes * 60,
           running: true,
+          endsAt: Date.now() + durationMinutes * 60_000,
           startedAt: new Date().toISOString(),
-          linkedSubjectId: linkedSubjectId ?? null,
-          linkedAssignmentId: linkedAssignmentId ?? null
-        }),
-      configureTimer: ({ mode, durationMinutes, linkedSubjectId, linkedAssignmentId }) =>
-        set((state) => ({
-          mode: mode ?? state.mode,
-          durationMinutes: durationMinutes ?? state.durationMinutes,
-          remainingSeconds: state.running ? state.remainingSeconds : (durationMinutes ?? state.durationMinutes) * 60,
-          linkedSubjectId: linkedSubjectId !== undefined ? linkedSubjectId : state.linkedSubjectId,
-          linkedAssignmentId: linkedAssignmentId !== undefined ? linkedAssignmentId : state.linkedAssignmentId
-        })),
-      tick: () => {
-        const state = get();
-        if (!state.running || state.remainingSeconds <= 0) return;
-        set({ remainingSeconds: state.remainingSeconds - 1 });
+          sessionId: createId("pomodoro")
+        });
       },
-      pause: () => set({ running: false }),
-      reset: () =>
-        set((state) => ({
-          running: false,
-          remainingSeconds: state.durationMinutes * 60,
-          startedAt: null
-        }))
+      linkTimer: (links) => set(links),
+      tick: () => {
+        const { running, endsAt, remainingSeconds } = get();
+        if (!running || endsAt === null) return;
+        const next = secondsUntil(endsAt);
+        if (next !== remainingSeconds) set({ remainingSeconds: next });
+      },
+      pause: () => {
+        const { endsAt } = get();
+        if (endsAt === null) return;
+        set({ running: false, endsAt: null, remainingSeconds: secondsUntil(endsAt) });
+      },
+      resume: () => {
+        const { running, remainingSeconds, startedAt } = get();
+        if (running || !startedAt) return;
+        set({ running: true, endsAt: Date.now() + remainingSeconds * 1000 });
+      },
+      reset: () => set((state) => idle(state.durationMinutes))
     }),
     {
-      name: TIMER_STORAGE_KEY
+      name: TIMER_STORAGE_KEY,
+      version: 1,
+      // Version 0 had no finish time, so a timer stored by it cannot be continued.
+      migrate: (stored) => {
+        const previous = stored as Partial<TimerConfig>;
+        const durationMinutes = previous.durationMinutes ?? DEFAULT_POMODORO.work;
+        return {
+          mode: previous.mode ?? "work",
+          durationMinutes,
+          linkedSubjectId: previous.linkedSubjectId ?? null,
+          linkedAssignmentId: previous.linkedAssignmentId ?? null,
+          ...idle(durationMinutes)
+        } as PomodoroState;
+      }
     }
   )
 );

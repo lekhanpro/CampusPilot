@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
@@ -11,11 +10,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { useAssignments, usePomodoroSessions, usePreferences, useSubjects } from "@/hooks/use-app-data";
-import { useAuth } from "@/hooks/use-auth";
 import { usePomodoroStore } from "@/hooks/use-pomodoro-store";
-import { createId } from "@/lib/id";
-import { nowIso } from "@/lib/time";
-import { upsertEntity } from "@/services/local-store";
+import { getFocusMinutesOn } from "@/lib/analytics";
+import { getTodayKey } from "@/lib/time";
 
 function formatSeconds(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
@@ -24,43 +21,12 @@ function formatSeconds(totalSeconds: number) {
 }
 
 export default function PomodoroPage() {
-  const { localUserId } = useAuth();
   const preferences = usePreferences();
   const subjects = useSubjects();
   const assignments = useAssignments();
   const sessions = usePomodoroSessions();
-  const { mode, durationMinutes, linkedAssignmentId, linkedSubjectId, remainingSeconds, reset, running, startTimer, configureTimer, pause, tick, startedAt } = usePomodoroStore();
-  const completedStamp = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!running) return;
-    const interval = window.setInterval(() => tick(), 1000);
-    return () => window.clearInterval(interval);
-  }, [running, tick]);
-
-  useEffect(() => {
-    if (remainingSeconds > 0 || !startedAt || completedStamp.current === startedAt) return;
-    completedStamp.current = startedAt;
-    void upsertEntity("pomodoroSessions", {
-      id: createId("pomodoro"),
-      user_id: localUserId,
-      subject_id: linkedSubjectId,
-      assignment_id: linkedAssignmentId,
-      session_type: mode,
-      duration_minutes: durationMinutes,
-      completed: true,
-      started_at: startedAt,
-      ended_at: nowIso(),
-      created_at: startedAt,
-      updated_at: nowIso(),
-      deleted_at: null
-    }).finally(() => reset());
-  }, [durationMinutes, linkedAssignmentId, linkedSubjectId, localUserId, mode, remainingSeconds, reset, startedAt]);
-
-  const todayFocus = useMemo(
-    () => sessions.filter((session) => session.started_at.startsWith(new Date().toISOString().slice(0, 10))).reduce((sum, session) => sum + session.duration_minutes, 0),
-    [sessions]
-  );
+  const { mode, durationMinutes, linkedAssignmentId, linkedSubjectId, remainingSeconds, reset, running, startTimer, linkTimer, pause, resume, startedAt } = usePomodoroStore();
+  const todayFocus = getFocusMinutesOn(sessions, getTodayKey());
 
   return (
     <AppShell>
@@ -72,26 +38,26 @@ export default function PomodoroPage() {
             <CardHeader>
               <div>
                 <CardTitle>Focus timer</CardTitle>
-                <CardDescription>Timer state is persisted locally, so refresh and reopen are safe.</CardDescription>
+                <CardDescription>Keeps counting on other pages and after a refresh.</CardDescription>
               </div>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="rounded-xl border border-border bg-muted/35 p-8 text-center">
                 <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">{mode.replace("_", " ")}</p>
-                <p className="mt-4 font-display text-6xl font-semibold md:text-7xl">{formatSeconds(remainingSeconds)}</p>
+                <p role="timer" className="mt-4 font-display tabular-nums text-6xl font-semibold md:text-7xl">{formatSeconds(remainingSeconds)}</p>
                 <p className="mt-3 text-sm text-muted-foreground">{durationMinutes} minute session</p>
                 <div className="mt-6 flex justify-center gap-3">
                   {running ? (
                     <Button variant="secondary" size="lg" onClick={pause} className="gap-2"><Pause className="h-4 w-4" />Pause</Button>
                   ) : (
-                    <Button size="lg" onClick={() => startTimer({ mode, durationMinutes, linkedAssignmentId, linkedSubjectId })} className="gap-2"><Play className="h-4 w-4" />Start</Button>
+                    <Button size="lg" onClick={() => (startedAt ? resume() : startTimer({}))} className="gap-2"><Play className="h-4 w-4" />{startedAt ? "Resume" : "Start"}</Button>
                   )}
                   <Button variant="outline" size="lg" onClick={reset} className="gap-2"><RotateCcw className="h-4 w-4" />Reset</Button>
                 </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
-                <Button onClick={() => startTimer({ mode: "work", durationMinutes: preferences.pomodoro_work_minutes, linkedAssignmentId, linkedSubjectId })}>Work</Button>
+                <Button onClick={() => startTimer({ mode: "work", durationMinutes: preferences.pomodoro_work_minutes })}>Work</Button>
                 <Button variant="outline" onClick={() => startTimer({ mode: "short_break", durationMinutes: preferences.pomodoro_short_break_minutes })}>Short break</Button>
                 <Button variant="outline" onClick={() => startTimer({ mode: "long_break", durationMinutes: preferences.pomodoro_long_break_minutes })}>Long break</Button>
               </div>
@@ -108,13 +74,13 @@ export default function PomodoroPage() {
               </CardHeader>
               <CardContent className="grid gap-4 sm:grid-cols-2">
                 <Field label="Subject">
-                  <Select value={linkedSubjectId ?? ""} onChange={(event) => configureTimer({ linkedSubjectId: event.target.value || null })}>
+                  <Select value={linkedSubjectId ?? ""} onChange={(event) => linkTimer({ linkedSubjectId: event.target.value || null })}>
                     <option value="">No subject</option>
                     {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
                   </Select>
                 </Field>
                 <Field label="Assignment">
-                  <Select value={linkedAssignmentId ?? ""} onChange={(event) => configureTimer({ linkedAssignmentId: event.target.value || null })}>
+                  <Select value={linkedAssignmentId ?? ""} onChange={(event) => linkTimer({ linkedAssignmentId: event.target.value || null })}>
                     <option value="">No assignment</option>
                     {assignments.map((assignment) => <option key={assignment.id} value={assignment.id}>{assignment.title}</option>)}
                   </Select>
@@ -133,7 +99,7 @@ export default function PomodoroPage() {
                 <div className="flex items-end justify-between">
                   <div>
                     <p className="font-display text-5xl font-semibold">{todayFocus}</p>
-                    <p className="text-sm text-muted-foreground">minutes completed today</p>
+                    <p className="text-sm text-muted-foreground">focus minutes completed today</p>
                   </div>
                   <Badge tone="secondary">{sessions.length} total sessions</Badge>
                 </div>

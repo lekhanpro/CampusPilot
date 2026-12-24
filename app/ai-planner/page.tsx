@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { BrainCircuit, RefreshCcw } from "lucide-react";
+import { BrainCircuit, RefreshCcw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
+import { PlanView } from "@/components/plan-view";
 import { PageHeader } from "@/components/layout/page-header";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -17,7 +17,7 @@ import { useAppSnapshot, useStudyPlans } from "@/hooks/use-app-data";
 import { useAuth } from "@/hooks/use-auth";
 import { createId } from "@/lib/id";
 import { getTodayKey, nowIso } from "@/lib/time";
-import { upsertEntity } from "@/services/local-store";
+import { removeEntity, upsertEntity } from "@/services/local-store";
 
 type PlanMode = "study_plan" | "prioritization" | "recovery";
 
@@ -31,89 +31,40 @@ export default function AiPlannerPage() {
   const [weakSubjects, setWeakSubjects] = useState("");
   const [notes, setNotes] = useState("");
 
-  const studyMutation = useMutation({
-    mutationFn: async () => {
-      const response = await fetch("/api/ai/study-plan", {
+  const planMutation = useMutation({
+    mutationFn: async (kind: "study" | "daily") => {
+      const { subjects, assignments, exams, attendanceRecords, classSessions, preferences } = snapshot;
+      const shared = { subjects, assignments, exams, classSessions, preferences };
+      const input =
+        kind === "study"
+          ? { mode, date: getTodayKey(), availableHours, weakSubjects: weakSubjects.split(",").map((item) => item.trim()).filter(Boolean), notes }
+          : { date: dailyDate, availableHours };
+
+      const response = await fetch(kind === "study" ? "/api/ai/study-plan" : "/api/ai/daily-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode,
-          availableHours,
-          weakSubjects: weakSubjects.split(",").map((item) => item.trim()).filter(Boolean),
-          notes,
-          snapshot: {
-            subjects: snapshot.subjects,
-            assignments: snapshot.assignments,
-            exams: snapshot.exams,
-            attendanceRecords: snapshot.attendanceRecords,
-            classSessions: snapshot.classSessions,
-            preferences: snapshot.preferences
-          }
-        })
+        body: JSON.stringify({ ...input, snapshot: kind === "study" ? { ...shared, attendanceRecords } : shared })
+      }).catch(() => {
+        throw new Error("The AI planner needs an internet connection.");
       });
-      if (!response.ok) throw new Error(`Study plan request failed with ${response.status}`);
-      return response.json();
-    },
-    onSuccess: async (data) => {
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error ?? `The AI planner failed with status ${response.status}.`);
+
       const now = nowIso();
-      await upsertEntity("studyPlans", {
+      const plan = await upsertEntity("studyPlans", {
         id: createId("plan"),
         user_id: localUserId,
-        title: `${mode.replace("_", " ")} ${new Date().toLocaleString()}`,
-        input_snapshot_json: JSON.stringify({ mode, availableHours, weakSubjects, notes }),
+        title: kind === "study" ? `${mode.replace("_", " ")} ${new Date().toLocaleString()}` : `daily plan ${dailyDate}`,
+        input_snapshot_json: JSON.stringify(input),
         output_json: JSON.stringify(data),
         created_at: now,
         updated_at: now,
         deleted_at: null
       });
+      return plan.output_json;
     }
   });
-
-  const dailyMutation = useMutation({
-    mutationFn: async () => {
-      const response = await fetch("/api/ai/daily-plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          date: dailyDate,
-          availableHours,
-          snapshot: {
-            subjects: snapshot.subjects,
-            assignments: snapshot.assignments,
-            exams: snapshot.exams,
-            classSessions: snapshot.classSessions,
-            preferences: snapshot.preferences
-          }
-        })
-      });
-      if (!response.ok) throw new Error(`Daily plan request failed with ${response.status}`);
-      return response.json();
-    },
-    onSuccess: async (data) => {
-      const now = nowIso();
-      await upsertEntity("studyPlans", {
-        id: createId("plan"),
-        user_id: localUserId,
-        title: `daily plan ${dailyDate}`,
-        input_snapshot_json: JSON.stringify({ dailyDate, availableHours }),
-        output_json: JSON.stringify(data),
-        created_at: now,
-        updated_at: now,
-        deleted_at: null
-      });
-    }
-  });
-
-  const latestPlan = useMemo(() => {
-    const candidate = dailyMutation.data ?? studyMutation.data;
-    return candidate ? JSON.stringify(candidate, null, 2) : null;
-  }, [dailyMutation.data, studyMutation.data]);
-
-  const errorMessage = studyMutation.error instanceof Error
-    ? studyMutation.error.message
-    : dailyMutation.error instanceof Error
-      ? dailyMutation.error.message
-      : null;
+  const pendingKind = planMutation.isPending ? planMutation.variables : null;
 
   return (
     <AppShell>
@@ -143,10 +94,11 @@ export default function AiPlannerPage() {
               <Field label="Weak subjects"><Input value={weakSubjects} onChange={(event) => setWeakSubjects(event.target.value)} placeholder="maths, dbms, physics" /></Field>
               <Field label="Additional context"><Textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Mention energy level, backlog, upcoming viva, or attendance concerns." /></Field>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Button onClick={() => studyMutation.mutate()} disabled={studyMutation.isPending} className="gap-2"><BrainCircuit className="h-4 w-4" />{studyMutation.isPending ? "Generating..." : "Generate study/prioritization plan"}</Button>
-                <Button variant="outline" onClick={() => dailyMutation.mutate()} disabled={dailyMutation.isPending} className="gap-2"><RefreshCcw className="h-4 w-4" />{dailyMutation.isPending ? "Building..." : "Generate daily plan"}</Button>
+                <Button onClick={() => planMutation.mutate("study")} disabled={planMutation.isPending} className="gap-2"><BrainCircuit className="h-4 w-4" />{pendingKind === "study" ? "Generating..." : "Generate plan"}</Button>
+                <Button variant="outline" onClick={() => planMutation.mutate("daily")} disabled={planMutation.isPending || !dailyDate} className="gap-2"><RefreshCcw className="h-4 w-4" />{pendingKind === "daily" ? "Building..." : "Generate daily plan"}</Button>
               </div>
-              {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
+              {planMutation.error ? <p role="alert" className="text-sm text-destructive">{planMutation.error.message}</p> : null}
+              <p className="text-xs text-muted-foreground">Your subjects, open assignments, exams, timetable and attendance totals are sent to Groq to write the plan. Saved notes are not sent.</p>
             </CardContent>
           </Card>
 
@@ -154,14 +106,14 @@ export default function AiPlannerPage() {
             <CardHeader>
               <div>
                 <CardTitle>Generated output</CardTitle>
-                <CardDescription>Strict JSON response suitable for deterministic rendering and later extensions.</CardDescription>
+                <CardDescription>The latest plan. A copy is kept in the history below.</CardDescription>
               </div>
             </CardHeader>
             <CardContent>
-              {latestPlan ? (
-                <pre className="overflow-x-auto rounded-xl border border-border bg-muted/40 p-4 text-xs text-foreground">{latestPlan}</pre>
+              {planMutation.data ? (
+                <PlanView json={planMutation.data} />
               ) : (
-                <EmptyState title="No generated plan yet" description="Use the actions on the left to request a study plan, daily plan, prioritization, or recovery schedule." />
+                <EmptyState title="No generated plan yet" description="Request a study plan, daily plan, prioritization, or recovery schedule." />
               )}
             </CardContent>
           </Card>
@@ -171,12 +123,12 @@ export default function AiPlannerPage() {
           <CardHeader>
             <div>
               <CardTitle>Saved plan history</CardTitle>
-              <CardDescription>Each generated plan is saved locally and can later be synced when you are signed in.</CardDescription>
+              <CardDescription>Each generated plan is saved locally and synced when you are signed in.</CardDescription>
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
             {studyPlans.length === 0 ? (
-              <EmptyState title="No saved plans" description="Generated plans will be stored here with their input snapshot and raw JSON output." />
+              <EmptyState title="No saved plans" description="Generated plans will be stored here." />
             ) : (
               [...studyPlans].sort((a, b) => b.created_at.localeCompare(a.created_at)).map((plan) => (
                 <div key={plan.id} className="rounded-2xl border border-border/70 p-4">
@@ -185,11 +137,11 @@ export default function AiPlannerPage() {
                       <p className="font-medium">{plan.title}</p>
                       <p className="mt-1 text-sm text-muted-foreground">{new Date(plan.created_at).toLocaleString()}</p>
                     </div>
-                    <Badge tone="secondary">Saved</Badge>
+                    <Button variant="outline" size="icon" aria-label={`Delete ${plan.title}`} onClick={() => void removeEntity("studyPlans", plan.id)}><Trash2 className="h-4 w-4" /></Button>
                   </div>
-                  <details className="mt-4 rounded-xl bg-muted/50 p-3 text-sm text-muted-foreground">
-                    <summary className="cursor-pointer font-medium text-foreground">View payload</summary>
-                    <pre className="mt-3 overflow-x-auto whitespace-pre-wrap text-xs">{plan.output_json}</pre>
+                  <details className="mt-4 rounded-xl bg-muted/50 p-3 text-sm">
+                    <summary className="font-medium">View plan</summary>
+                    <div className="mt-3"><PlanView json={plan.output_json} /></div>
                   </details>
                 </div>
               ))

@@ -244,12 +244,12 @@ const studyPlans = [
     id: createId("plan", "week-1"),
     user_id: userId,
     title: "Recovery plan before quiz week",
-    input_snapshot_json: {
+    input_snapshot_json: JSON.stringify({
       weakSubjects: ["Algorithms"],
       availableHours: 4,
       focus: "Recover overdue OS report while keeping DBMS quiz prep on track"
-    },
-    output_json: {
+    }),
+    output_json: JSON.stringify({
       summary: "Prioritize overdue OS report tonight, then split the next two sessions between DBMS normalization and algorithm proof revision.",
       priorities: [
         {
@@ -278,8 +278,10 @@ const studyPlans = [
           focus: "DBMS",
           action: "Normalize case study examples"
         }
-      ]
-    },
+      ],
+      risks: ["The OS report is already past its deadline."],
+      recovery_tips: ["Submit the OS draft first, then return to the regular revision plan."]
+    }),
     created_at: iso(-1),
     updated_at: iso(-1),
     deleted_at: null

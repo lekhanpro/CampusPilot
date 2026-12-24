@@ -1,25 +1,12 @@
-﻿import { NextResponse } from "next/server";
+import { buildDailyPlanPrompt } from "@/lib/planner-prompt";
 import { aiDailyPlanInputSchema } from "@/lib/validation";
-import { generateGroqJson } from "@/services/groq";
+import { createPlannerRoute } from "@/services/planner-route";
 import { aiDailyPlanOutputSchema } from "@/types/ai";
 
-export async function POST(request: Request) {
-  try {
-    const body = aiDailyPlanInputSchema.parse(await request.json());
-    const prompt = `Generate a day plan for ${body.date}.
-Available hours: ${body.availableHours}
-Preferences: ${body.snapshot.preferences ? JSON.stringify(body.snapshot.preferences) : "none"}
-Subjects: ${JSON.stringify(body.snapshot.subjects)}
-Assignments: ${JSON.stringify(body.snapshot.assignments)}
-Exams: ${JSON.stringify(body.snapshot.exams)}
-Timetable: ${JSON.stringify(body.snapshot.classSessions)}
-Ground the agenda in actual classes, deadlines, and exam urgency. Keep it compact and return only JSON.`;
+export const maxDuration = 60;
 
-    const result = await generateGroqJson(prompt, "CampusPilotDailyPlanOutput");
-    const parsed = aiDailyPlanOutputSchema.parse(result);
-    return NextResponse.json(parsed);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Daily plan generation failed";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
+export const POST = createPlannerRoute({
+  input: aiDailyPlanInputSchema,
+  output: aiDailyPlanOutputSchema,
+  buildPrompt: buildDailyPlanPrompt
+});

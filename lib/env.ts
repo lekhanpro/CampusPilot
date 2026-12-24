@@ -10,8 +10,7 @@ export const env = {
   firebaseAdminClientEmail: process.env.FIREBASE_CLIENT_EMAIL ?? "",
   firebaseAdminPrivateKey: process.env.FIREBASE_PRIVATE_KEY ?? "",
   groqApiKey: process.env.GROQ_API_KEY ?? "",
-  groqModel: process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile",
-  appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"
+  groqModel: process.env.GROQ_MODEL || "openai/gpt-oss-120b"
 };
 
 export function hasFirebaseClientEnv() {

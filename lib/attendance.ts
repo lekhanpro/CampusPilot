@@ -1,4 +1,4 @@
-﻿import { differenceInCalendarDays, parseISO } from "date-fns";
+import { differenceInCalendarDays, parseISO } from "date-fns";
 import type { AttendanceRecord, Subject } from "@/types/entities";
 
 export function getAttendanceMetrics(subject: Subject, records: AttendanceRecord[], threshold = subject.attendance_target) {
@@ -6,11 +6,12 @@ export function getAttendanceMetrics(subject: Subject, records: AttendanceRecord
   const attended = subjectRecords.filter((record) => record.status === "attended").length;
   const missed = subjectRecords.filter((record) => record.status === "missed").length;
   const total = attended + missed;
-  const percentage = total === 0 ? 100 : Math.round((attended / total) * 100);
-  const warning = percentage < threshold;
-  const classesNeeded = percentage >= threshold
-    ? 0
-    : Math.max(0, Math.ceil((threshold * total - 100 * attended) / (100 - threshold)));
+  // Rounded down so that a value just under the threshold never reads as having met it.
+  const percentage = total === 0 ? 100 : Math.floor((attended * 1000) / total) / 10;
+  const shortfall = threshold * total - 100 * attended;
+  const warning = shortfall > 0;
+  // Null when no number of further classes can reach the target (100% after a missed class).
+  const classesNeeded = !warning ? 0 : threshold >= 100 ? null : Math.ceil(shortfall / (100 - threshold));
 
   return {
     attended,

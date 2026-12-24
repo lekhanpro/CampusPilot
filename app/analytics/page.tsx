@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { ReactNode } from "react";
+import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,7 +9,51 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useAppSnapshot } from "@/hooks/use-app-data";
 import { getAttendanceChart, getSubjectProgress, getWeeklyProductivity, getWorkloadOverview } from "@/lib/analytics";
 
-const chartHeight = 260;
+const colors = { focus: "#2563eb", tasks: "#10b981", exams: "#dc2626", attendance: "#f59e0b", target: "#94a3b8" };
+const tick = { fontSize: 12, fill: "hsl(var(--muted-foreground))" };
+const grid = { strokeDasharray: "3 3", stroke: "hsl(var(--border))" };
+const tooltip = {
+  cursor: { fill: "hsl(var(--muted) / 0.6)" },
+  contentStyle: {
+    background: "hsl(var(--card))",
+    border: "1px solid hsl(var(--border))",
+    borderRadius: 8,
+    color: "hsl(var(--foreground))",
+    fontSize: 12
+  }
+};
+
+function ChartCard({ title, description, children, className }: { title: string; description: string; children: ReactNode; className?: string }) {
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <div>
+          <CardTitle>{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
+        </div>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
+}
+
+/** One measure per chart: minutes, hours and counts would flatten each other on a shared axis. */
+function MeasureChart({ data, label, dataKey, categoryKey, color, height }: { data: object[]; label: string; dataKey: string; categoryKey: string; color: string; height: number }) {
+  return (
+    <figure>
+      <figcaption className="mb-2 text-xs font-medium text-muted-foreground">{label}</figcaption>
+      <ResponsiveContainer width="100%" height={height}>
+        <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid {...grid} vertical={false} />
+          <XAxis dataKey={categoryKey} tick={tick} tickLine={false} />
+          <YAxis tick={tick} width={36} tickLine={false} axisLine={false} allowDecimals={dataKey === "focusHours"} />
+          <Tooltip {...tooltip} />
+          <Bar dataKey={dataKey} name={label} fill={color} radius={[4, 4, 0, 0]} maxBarSize={36} />
+        </BarChart>
+      </ResponsiveContainer>
+    </figure>
+  );
+}
 
 export default function AnalyticsPage() {
   const { subjects, assignments, attendanceRecords, exams, pomodoroSessions } = useAppSnapshot();
@@ -16,9 +61,10 @@ export default function AnalyticsPage() {
   const subjectProgress = getSubjectProgress(subjects, assignments, pomodoroSessions);
   const attendanceChart = getAttendanceChart(subjects, attendanceRecords);
   const workloadOverview = getWorkloadOverview(assignments, exams);
-  const completedVsPending = [
-    { name: "Completed", value: assignments.filter((assignment) => assignment.status === "completed").length },
-    { name: "Open", value: assignments.filter((assignment) => assignment.status !== "completed").length }
+  const completed = assignments.filter((assignment) => assignment.status === "completed").length;
+  const completionSplit = [
+    { name: `Completed (${completed})`, value: completed, color: colors.tasks },
+    { name: `Open (${assignments.length - completed})`, value: assignments.length - completed, color: colors.focus }
   ];
 
   const hasData = subjects.length || assignments.length || pomodoroSessions.length || exams.length;
@@ -32,105 +78,71 @@ export default function AnalyticsPage() {
           <EmptyState title="Analytics unlock once data exists" description="Add timetable items, assignments, attendance, exams, and Pomodoro sessions to populate these charts." />
         ) : (
           <div className="grid gap-4 xl:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Weekly productivity</CardTitle>
-                  <CardDescription>Completed tasks and focus time over the current week.</CardDescription>
+            <ChartCard title="Weekly productivity" description="Focus time and completed tasks over the current week.">
+              <div className="space-y-4">
+                <MeasureChart data={weeklyProductivity} categoryKey="day" label="Focus minutes" dataKey="focusMinutes" color={colors.focus} height={150} />
+                <MeasureChart data={weeklyProductivity} categoryKey="day" label="Completed tasks" dataKey="completedTasks" color={colors.tasks} height={110} />
+              </div>
+            </ChartCard>
+
+            <ChartCard title="Subject progress" description="Focus hours and completed assignments per subject.">
+              {subjectProgress.length ? (
+                <div className="space-y-4">
+                  <MeasureChart data={subjectProgress} categoryKey="subject" label="Focus hours" dataKey="focusHours" color={colors.focus} height={150} />
+                  <MeasureChart data={subjectProgress} categoryKey="subject" label="Completed assignments" dataKey="completedAssignments" color={colors.tasks} height={110} />
                 </div>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <ResponsiveContainer width="100%" height={chartHeight}>
-                  <BarChart data={weeklyProductivity}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="day" />
-                    <YAxis />
-                    <Tooltip />
-                    <Bar dataKey="focusMinutes" fill="#2563eb" radius={[8, 8, 0, 0]} />
-                    <Bar dataKey="completedTasks" fill="#10b981" radius={[8, 8, 0, 0]} />
+              ) : (
+                <EmptyState title="No subjects yet" description="Add subjects in the timetable to compare them here." />
+              )}
+            </ChartCard>
+
+            <ChartCard title="Attendance by subject" description="Current attendance against each subject's target, in percent.">
+              {attendanceChart.length ? (
+                <ResponsiveContainer width="100%" height={Math.max(220, attendanceChart.length * 56 + 60)}>
+                  <BarChart data={attendanceChart} layout="vertical" margin={{ top: 0, right: 12, bottom: 0, left: 0 }}>
+                    <CartesianGrid {...grid} horizontal={false} />
+                    <XAxis type="number" domain={[0, 100]} tick={tick} tickLine={false} />
+                    <YAxis dataKey="subject" type="category" width={92} tick={tick} tickLine={false} />
+                    <Tooltip {...tooltip} />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Bar dataKey="attendance" name="Attendance %" fill={colors.attendance} radius={[0, 4, 4, 0]} maxBarSize={18} />
+                    <Bar dataKey="threshold" name="Target %" fill={colors.target} radius={[0, 4, 4, 0]} maxBarSize={8} />
                   </BarChart>
                 </ResponsiveContainer>
-              </CardContent>
-            </Card>
+              ) : (
+                <EmptyState title="No attendance yet" description="Log classes in Attendance to see how each subject is doing." />
+              )}
+            </ChartCard>
 
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Subject progress</CardTitle>
-                  <CardDescription>Assignment completion and focus hours per subject.</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <ResponsiveContainer width="100%" height={chartHeight}>
-                  <AreaChart data={subjectProgress}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="subject" hide={subjectProgress.length > 5} />
-                    <YAxis />
-                    <Tooltip />
-                    <Area type="monotone" dataKey="completedAssignments" stroke="#0f766e" fill="#99f6e4" />
-                    <Area type="monotone" dataKey="focusHours" stroke="#7c3aed" fill="#ddd6fe" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
+            <ChartCard title="Upcoming workload" description="Open assignments and exams over the next two weeks.">
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={workloadOverview} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+                  <CartesianGrid {...grid} vertical={false} />
+                  <XAxis dataKey="date" tick={tick} tickLine={false} minTickGap={16} />
+                  <YAxis allowDecimals={false} tick={tick} width={28} tickLine={false} axisLine={false} />
+                  <Tooltip {...tooltip} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="assignments" name="Assignments" stackId="due" fill={colors.focus} maxBarSize={24} />
+                  <Bar dataKey="exams" name="Exams" stackId="due" fill={colors.exams} maxBarSize={24} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
 
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Attendance by subject</CardTitle>
-                  <CardDescription>Current attendance percentage versus threshold expectations.</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <ResponsiveContainer width="100%" height={chartHeight}>
-                  <BarChart data={attendanceChart} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                    <XAxis type="number" domain={[0, 100]} />
-                    <YAxis dataKey="subject" type="category" width={100} />
-                    <Tooltip />
-                    <Bar dataKey="attendance" fill="#f59e0b" radius={[0, 8, 8, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Upcoming workload</CardTitle>
-                  <CardDescription>Assignments and exams over the next two weeks.</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <ResponsiveContainer width="100%" height={chartHeight}>
-                  <AreaChart data={workloadOverview}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                    <XAxis dataKey="date" hide={workloadOverview.length > 8} />
-                    <YAxis allowDecimals={false} />
-                    <Tooltip />
-                    <Area type="monotone" dataKey="assignments" stroke="#2563eb" fill="#bfdbfe" />
-                    <Area type="monotone" dataKey="exams" stroke="#dc2626" fill="#fecaca" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-
-            <Card className="xl:col-span-2">
-              <CardHeader>
-                <div>
-                  <CardTitle>Completion split</CardTitle>
-                  <CardDescription>Quick view of completed versus open assignments.</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="h-[300px]">
-                <ResponsiveContainer width="100%" height={chartHeight}>
+            <ChartCard title="Completion split" description="Quick view of completed versus open assignments." className="xl:col-span-2">
+              {assignments.length ? (
+                <ResponsiveContainer width="100%" height={260}>
                   <PieChart>
-                    <Pie data={completedVsPending} dataKey="value" nameKey="name" outerRadius={110} innerRadius={70} fill="#2563eb" label />
-                    <Tooltip />
+                    <Pie data={completionSplit} dataKey="value" nameKey="name" outerRadius={100} innerRadius={64} stroke="hsl(var(--card))">
+                      {completionSplit.map((slice) => <Cell key={slice.color} fill={slice.color} />)}
+                    </Pie>
+                    <Tooltip contentStyle={tooltip.contentStyle} />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
                   </PieChart>
                 </ResponsiveContainer>
-              </CardContent>
-            </Card>
+              ) : (
+                <EmptyState title="No assignments yet" description="Completed and open work will be compared here." />
+              )}
+            </ChartCard>
           </div>
         )}
       </div>

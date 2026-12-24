@@ -5,25 +5,29 @@ import { ArrowRight, BrainCircuit, CalendarClock, CheckCircle2, Clock3, Graduati
 import { AppShell } from "@/components/layout/app-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { ButtonLink } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Progress } from "@/components/ui/progress";
 import { useAppSnapshot } from "@/hooks/use-app-data";
 import { getAttendanceMetrics } from "@/lib/attendance";
-import { getWeeklyProductivity } from "@/lib/analytics";
-import { formatExamCountdown, getTodaySessions, getUpcomingAssignments } from "@/lib/schedule";
+import { getFocusMinutesOn, getWeeklyProductivity } from "@/lib/analytics";
+import { formatExamCountdown, getOverdueAssignments, getTodaySessions, getUpcomingAssignments, getUpcomingExams } from "@/lib/schedule";
+import { daysUntil, formatTimeLabel, getTodayKey } from "@/lib/time";
 
 export default function DashboardPage() {
   const { subjects, classSessions, assignments, attendanceRecords, exams, pomodoroSessions } = useAppSnapshot();
   const todaySessions = getTodaySessions(classSessions);
-  const upcomingAssignments = getUpcomingAssignments(assignments).slice(0, 5);
+  const currentTime = new Date().toTimeString().slice(0, 5);
+  const nextSession = todaySessions.find((session) => session.end_time > currentTime);
+  const overdueAssignments = getOverdueAssignments(assignments);
+  const upcomingAssignments = getUpcomingAssignments(assignments);
+  const dueSoon = upcomingAssignments.filter((assignment) => daysUntil(assignment.due_date) <= 7);
+  const assignmentList = [...overdueAssignments, ...upcomingAssignments].slice(0, 5);
   const attendanceSummary = subjects.slice(0, 4).map((subject) => ({ subject, metrics: getAttendanceMetrics(subject, attendanceRecords) }));
-  const upcomingExams = exams.filter((exam) => !exam.deleted_at).sort((a, b) => a.exam_date.localeCompare(b.exam_date)).slice(0, 4);
+  const upcomingExams = getUpcomingExams(exams);
   const weeklyProgress = getWeeklyProductivity(assignments, pomodoroSessions);
-  const todayFocus = pomodoroSessions
-    .filter((session) => session.started_at.startsWith(new Date().toISOString().slice(0, 10)))
-    .reduce((sum, session) => sum + session.duration_minutes, 0);
+  const todayFocus = getFocusMinutesOn(pomodoroSessions, getTodayKey());
 
   const todayLabel = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(new Date());
 
@@ -31,13 +35,13 @@ export default function DashboardPage() {
     {
       label: "Today classes",
       value: String(todaySessions.length),
-      helper: todaySessions[0] ? `${todaySessions[0].start_time} next` : "No class blocks",
+      helper: nextSession ? `${formatTimeLabel(nextSession.start_time)} next` : todaySessions.length ? "Done for today" : "No class blocks",
       icon: CalendarClock
     },
     {
       label: "Due soon",
-      value: String(upcomingAssignments.length),
-      helper: upcomingAssignments[0]?.title ?? "Nothing urgent",
+      value: String(dueSoon.length),
+      helper: overdueAssignments.length ? `Plus ${overdueAssignments.length} overdue` : (dueSoon[0]?.title ?? "Nothing in the next 7 days"),
       icon: CheckCircle2
     },
     {
@@ -69,8 +73,8 @@ export default function DashboardPage() {
           description="Your study cockpit for classes, deadlines, focus, and academic risk signals."
           actions={
             <>
-              <Link href="/ai-planner"><Button className="gap-2"><BrainCircuit className="h-4 w-4" />AI planner</Button></Link>
-              <Link href="/pomodoro"><Button variant="outline" className="gap-2"><Clock3 className="h-4 w-4" />Start focus</Button></Link>
+              <ButtonLink href="/ai-planner" className="gap-2"><BrainCircuit className="h-4 w-4" />AI planner</ButtonLink>
+              <ButtonLink href="/pomodoro" variant="outline" className="gap-2"><Clock3 className="h-4 w-4" />Start focus</ButtonLink>
             </>
           }
         />
@@ -84,8 +88,8 @@ export default function DashboardPage() {
                 <p className="mt-1 text-sm text-muted-foreground">Review your agenda, clear urgent tasks, and protect focus blocks.</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Link href="/calendar"><Button variant="secondary">Open calendar</Button></Link>
-                <Link href="/assignments"><Button variant="outline">Review tasks</Button></Link>
+                <ButtonLink href="/calendar" variant="secondary">Open calendar</ButtonLink>
+                <ButtonLink href="/assignments" variant="outline">Review tasks</ButtonLink>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -114,11 +118,11 @@ export default function DashboardPage() {
                   <CardTitle>Today agenda</CardTitle>
                   <CardDescription>Classes and near-term commitments in timeline order.</CardDescription>
                 </div>
-                <Link href="/calendar"><Button variant="ghost" size="sm">View calendar</Button></Link>
+                <ButtonLink href="/calendar" variant="ghost" size="sm">View calendar</ButtonLink>
               </CardHeader>
               <CardContent className="space-y-2.5">
                 {todaySessions.length === 0 ? (
-                  <EmptyState title="No classes today" description="Add timetable sessions to fill your academic timeline." actionLabel="Open timetable" onAction={() => { window.location.href = "/timetable"; }} />
+                  <EmptyState title="No classes today" description="Add timetable sessions to fill your academic timeline." actionLabel="Open timetable" href="/timetable" />
                 ) : (
                   todaySessions.map((session) => {
                     const subject = subjects.find((item) => item.id === session.subject_id);
@@ -129,9 +133,9 @@ export default function DashboardPage() {
                             <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: subject?.color ?? "#4f46e5" }} />
                             <p className="font-medium">{subject?.name ?? "Class"}</p>
                           </div>
-                          <p className="mt-1 text-sm text-muted-foreground">{session.start_time} - {session.end_time}{session.room ? ` • ${session.room}` : ""}</p>
+                          <p className="mt-1 text-sm text-muted-foreground">{formatTimeLabel(session.start_time)} - {formatTimeLabel(session.end_time)}{session.room ? ` • ${session.room}` : ""}</p>
                         </div>
-                        <Badge tone="secondary">{subject?.teacher || "Teacher"}</Badge>
+                        {subject?.teacher ? <Badge tone="secondary">{subject.teacher}</Badge> : null}
                       </div>
                     );
                   })
@@ -145,13 +149,13 @@ export default function DashboardPage() {
                   <CardTitle>Upcoming assignments</CardTitle>
                   <CardDescription>Sorted by urgency and due date.</CardDescription>
                 </div>
-                <Link href="/assignments"><Button variant="ghost" size="sm">Manage</Button></Link>
+                <ButtonLink href="/assignments" variant="ghost" size="sm">Manage</ButtonLink>
               </CardHeader>
               <CardContent className="space-y-2.5">
-                {upcomingAssignments.length === 0 ? (
+                {assignmentList.length === 0 ? (
                   <EmptyState title="Nothing due right now" description="Assignments you add will appear here with clear priority states." />
                 ) : (
-                  upcomingAssignments.map((assignment) => {
+                  assignmentList.map((assignment) => {
                     const subject = subjects.find((item) => item.id === assignment.subject_id);
                     return (
                       <div key={assignment.id} className="glass-subtle rounded-xl p-3.5">
@@ -160,9 +164,12 @@ export default function DashboardPage() {
                             <p className="font-medium">{assignment.title}</p>
                             <p className="mt-1 text-sm text-muted-foreground">{subject?.name ?? "General"} • due {assignment.due_date}</p>
                           </div>
-                          <Badge tone={assignment.priority === "high" ? "danger" : assignment.priority === "medium" ? "warning" : "secondary"}>
-                            {assignment.priority}
-                          </Badge>
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {assignment.due_date < getTodayKey() ? <Badge tone="danger">overdue</Badge> : null}
+                            <Badge tone={assignment.priority === "high" ? "danger" : assignment.priority === "medium" ? "warning" : "secondary"}>
+                              {assignment.priority}
+                            </Badge>
+                          </div>
                         </div>
                       </div>
                     );
@@ -179,7 +186,7 @@ export default function DashboardPage() {
                   <CardTitle>Attendance and focus</CardTitle>
                   <CardDescription>Threshold risk and effort spent this week.</CardDescription>
                 </div>
-                <Link href="/attendance"><Button variant="ghost" size="sm">Details</Button></Link>
+                <ButtonLink href="/attendance" variant="ghost" size="sm">Details</ButtonLink>
               </CardHeader>
               <CardContent className="space-y-4">
                 {attendanceSummary.length === 0 ? (
@@ -194,7 +201,7 @@ export default function DashboardPage() {
                         </div>
                         <span className={metrics.warning ? "text-destructive" : "text-muted-foreground"}>{metrics.percentage}%</span>
                       </div>
-                      <Progress value={metrics.percentage} />
+                      <Progress value={metrics.percentage} label={`${subject.name} attendance`} />
                     </div>
                   ))
                 )}
@@ -208,7 +215,7 @@ export default function DashboardPage() {
                           <span>{day.day}</span>
                           <span>{day.completedTasks} tasks • {day.focusMinutes} min</span>
                         </div>
-                        <Progress value={Math.min(100, day.focusMinutes)} className="h-1.5" />
+                        <Progress value={Math.min(100, day.focusMinutes)} label={`${day.day} focus`} className="h-1.5" />
                       </div>
                     ))}
                   </div>
@@ -222,13 +229,13 @@ export default function DashboardPage() {
                   <CardTitle>Exam countdowns</CardTitle>
                   <CardDescription>Keep revision windows in sight.</CardDescription>
                 </div>
-                <Link href="/exams"><Button variant="ghost" size="sm">Open exams</Button></Link>
+                <ButtonLink href="/exams" variant="ghost" size="sm">Open exams</ButtonLink>
               </CardHeader>
               <CardContent className="space-y-2.5">
                 {upcomingExams.length === 0 ? (
                   <EmptyState title="No exams scheduled" description="Add exam dates and prep status to keep revision structured." />
                 ) : (
-                  upcomingExams.map((exam) => (
+                  upcomingExams.slice(0, 4).map((exam) => (
                     <div key={exam.id} className="glass-subtle rounded-xl p-3.5">
                       <p className="font-medium">{exam.title}</p>
                       <p className="mt-1 text-sm text-muted-foreground">{exam.exam_date}</p>

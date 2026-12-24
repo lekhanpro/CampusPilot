@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useMemo, useState } from "react";
 import { AlarmClock, Pencil, Trash2 } from "lucide-react";
@@ -15,11 +15,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { useExams, useSubjects } from "@/hooks/use-app-data";
 import { useAuth } from "@/hooks/use-auth";
 import { createId } from "@/lib/id";
-import { formatExamCountdown } from "@/lib/schedule";
-import { getTodayKey, nowIso } from "@/lib/time";
+import { formatExamCountdown, sortExams } from "@/lib/schedule";
+import { daysUntil, getTodayKey, nowIso } from "@/lib/time";
 import { removeEntity, upsertEntity } from "@/services/local-store";
 
-const emptyExam = { subject_id: "", title: "", exam_date: getTodayKey(), syllabus: "", prep_status: "" };
+const emptyExam = () => ({ subject_id: "", title: "", exam_date: getTodayKey(), syllabus: "", prep_status: "" });
 
 export default function ExamsPage() {
   const { localUserId } = useAuth();
@@ -28,7 +28,7 @@ export default function ExamsPage() {
   const [form, setForm] = useState(emptyExam);
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const sortedExams = useMemo(() => [...exams].sort((a, b) => a.exam_date.localeCompare(b.exam_date)), [exams]);
+  const sortedExams = useMemo(() => sortExams(exams), [exams]);
 
   const saveExam = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -46,7 +46,7 @@ export default function ExamsPage() {
       prep_status: form.prep_status
     });
     setEditingId(null);
-    setForm(emptyExam);
+    setForm(emptyExam());
   };
 
   return (
@@ -71,10 +71,11 @@ export default function ExamsPage() {
                     {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
                   </Select>
                 </Field>
-                <Field label="Exam date"><Input type="date" value={form.exam_date} onChange={(event) => setForm((current) => ({ ...current, exam_date: event.target.value }))} /></Field>
+                <Field label="Exam date"><Input type="date" value={form.exam_date} onChange={(event) => setForm((current) => ({ ...current, exam_date: event.target.value }))} required /></Field>
                 <Field label="Syllabus notes"><Textarea value={form.syllabus} onChange={(event) => setForm((current) => ({ ...current, syllabus: event.target.value }))} /></Field>
                 <Field label="Preparation status"><Textarea value={form.prep_status} onChange={(event) => setForm((current) => ({ ...current, prep_status: event.target.value }))} placeholder="Unit 1 revised, mocks pending..." /></Field>
                 <Button type="submit">{editingId ? "Update exam" : "Save exam"}</Button>
+                {editingId ? <Button variant="ghost" onClick={() => { setEditingId(null); setForm(emptyExam()); }}>Cancel</Button> : null}
               </form>
             </CardContent>
           </Card>
@@ -82,8 +83,8 @@ export default function ExamsPage() {
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>Upcoming exams</CardTitle>
-                <CardDescription>Countdown, syllabus, and prep state in one view.</CardDescription>
+                <CardTitle>All exams</CardTitle>
+                <CardDescription>Upcoming exams first, then past ones.</CardDescription>
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -92,8 +93,8 @@ export default function ExamsPage() {
               ) : (
                 sortedExams.map((exam) => {
                   const subject = subjects.find((item) => item.id === exam.subject_id);
-                  const countdown = formatExamCountdown(exam.exam_date);
-                  const tone = countdown === "Today" || countdown.includes("1 day") ? "danger" : countdown === "Completed" ? "secondary" : "warning";
+                  const daysLeft = daysUntil(exam.exam_date);
+                  const tone = daysLeft < 0 ? "secondary" : daysLeft <= 1 ? "danger" : "warning";
                   return (
                     <div key={exam.id} className="rounded-2xl border border-border/70 p-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -104,7 +105,7 @@ export default function ExamsPage() {
                           </div>
                           <p className="mt-1 text-sm text-muted-foreground">{exam.exam_date}</p>
                         </div>
-                        <Badge tone={tone as "danger" | "secondary" | "warning"}>{countdown}</Badge>
+                        <Badge tone={tone}>{formatExamCountdown(exam.exam_date)}</Badge>
                       </div>
                       <div className="mt-4 grid gap-4 lg:grid-cols-2">
                         <div className="rounded-xl bg-muted/50 p-3">
@@ -119,7 +120,8 @@ export default function ExamsPage() {
                       <div className="mt-4 flex gap-2">
                         <Button
                           variant="outline"
-                          size="sm"
+                          size="icon"
+                          aria-label={`Edit ${exam.title}`}
                           onClick={() => {
                             setEditingId(exam.id);
                             setForm({
@@ -133,7 +135,7 @@ export default function ExamsPage() {
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        <Button variant="outline" size="sm" onClick={() => void removeEntity("exams", exam.id)}><Trash2 className="h-4 w-4" /></Button>
+                        <Button variant="outline" size="icon" aria-label={`Delete ${exam.title}`} onClick={() => void removeEntity("exams", exam.id)}><Trash2 className="h-4 w-4" /></Button>
                       </div>
                     </div>
                   );

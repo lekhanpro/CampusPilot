@@ -1,4 +1,4 @@
-﻿import { format, parseISO } from "date-fns";
+import { format, parseISO } from "date-fns";
 import type { Assignment, ClassSession, Exam, Subject } from "@/types/entities";
 import { daysUntil, formatTimeLabel, getTodayKey } from "@/lib/time";
 
@@ -16,6 +16,34 @@ export function getUpcomingAssignments(assignments: Assignment[]) {
   return assignments
     .filter((assignment) => !assignment.deleted_at && assignment.status !== "completed" && assignment.due_date >= today)
     .sort((a, b) => a.due_date.localeCompare(b.due_date));
+}
+
+/** Overdue follows from the due date. A stored "overdue" is only honoured while the date agrees. */
+export function getAssignmentStatus(assignment: Assignment, today = getTodayKey()) {
+  if (assignment.status === "completed") return "completed";
+  if (assignment.due_date < today) return "overdue";
+  return assignment.status === "overdue" ? "pending" : assignment.status;
+}
+
+export function getOverdueAssignments(assignments: Assignment[]) {
+  const today = getTodayKey();
+  return assignments
+    .filter((assignment) => !assignment.deleted_at && assignment.status !== "completed" && assignment.due_date < today)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date));
+}
+
+export function getUpcomingExams(exams: Exam[]) {
+  const today = getTodayKey();
+  return exams
+    .filter((exam) => !exam.deleted_at && exam.exam_date >= today)
+    .sort((a, b) => a.exam_date.localeCompare(b.exam_date));
+}
+
+/** Upcoming exams soonest first, followed by past exams with the most recent first. */
+export function sortExams(exams: Exam[]) {
+  const today = getTodayKey();
+  const past = exams.filter((exam) => exam.exam_date < today);
+  return [...getUpcomingExams(exams), ...past.sort((a, b) => b.exam_date.localeCompare(a.exam_date))];
 }
 
 export function withSubjectName<T extends { subject_id?: string | null }>(items: T[], subjects: Subject[]) {

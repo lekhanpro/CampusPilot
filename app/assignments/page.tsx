@@ -16,6 +16,7 @@ import { useAssignments, useSubjects } from "@/hooks/use-app-data";
 import { useAuth } from "@/hooks/use-auth";
 import { createId } from "@/lib/id";
 import { getTodayKey, nowIso } from "@/lib/time";
+import { getAssignmentStatus } from "@/lib/schedule";
 import { removeEntity, upsertEntity } from "@/services/local-store";
 
 type AssignmentForm = {
@@ -24,11 +25,11 @@ type AssignmentForm = {
   description: string;
   due_date: string;
   priority: "low" | "medium" | "high";
-  status: "pending" | "in_progress" | "completed" | "overdue";
+  status: "pending" | "in_progress" | "completed";
   estimated_minutes: number;
 };
 
-const emptyAssignment: AssignmentForm = {
+const emptyAssignment = (): AssignmentForm => ({
   subject_id: "",
   title: "",
   description: "",
@@ -36,7 +37,7 @@ const emptyAssignment: AssignmentForm = {
   priority: "medium",
   status: "pending",
   estimated_minutes: 60
-};
+});
 
 export default function AssignmentsPage() {
   const { localUserId } = useAuth();
@@ -51,7 +52,7 @@ export default function AssignmentsPage() {
     return assignments
       .map((assignment) => ({
         ...assignment,
-        derivedStatus: assignment.status !== "completed" && assignment.due_date < today ? "overdue" : assignment.status
+        derivedStatus: getAssignmentStatus(assignment, today)
       }))
       .filter((assignment) => (filters.subject === "all" ? true : assignment.subject_id === filters.subject))
       .filter((assignment) => (filters.priority === "all" ? true : assignment.priority === filters.priority))
@@ -72,7 +73,7 @@ export default function AssignmentsPage() {
       ...form
     });
     setEditingId(null);
-    setForm(emptyAssignment);
+    setForm(emptyAssignment());
   };
 
   const markComplete = async (id: string) => {
@@ -105,7 +106,7 @@ export default function AssignmentsPage() {
                 </Field>
                 <Field label="Description"><Textarea value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></Field>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Due date"><Input type="date" value={form.due_date} onChange={(event) => setForm((current) => ({ ...current, due_date: event.target.value }))} /></Field>
+                  <Field label="Due date"><Input type="date" value={form.due_date} onChange={(event) => setForm((current) => ({ ...current, due_date: event.target.value }))} required /></Field>
                   <Field label="Estimated minutes"><Input type="number" min={15} value={form.estimated_minutes} onChange={(event) => setForm((current) => ({ ...current, estimated_minutes: Number(event.target.value) }))} /></Field>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -121,11 +122,11 @@ export default function AssignmentsPage() {
                       <option value="pending">Pending</option>
                       <option value="in_progress">In progress</option>
                       <option value="completed">Completed</option>
-                      <option value="overdue">Overdue</option>
                     </Select>
                   </Field>
                 </div>
                 <Button type="submit" className="gap-2"><Plus className="h-4 w-4" />{editingId ? "Update assignment" : "Save assignment"}</Button>
+                {editingId ? <Button variant="ghost" onClick={() => { setEditingId(null); setForm(emptyAssignment()); }}>Cancel</Button> : null}
               </form>
             </CardContent>
           </Card>
@@ -138,7 +139,7 @@ export default function AssignmentsPage() {
                   <CardDescription>Slice assignments by subject, date, priority, and status.</CardDescription>
                 </div>
               </CardHeader>
-              <CardContent className="grid gap-4 sm:grid-cols-4">
+              <CardContent className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Field label="Subject"><Select value={filters.subject} onChange={(event) => setFilters((current) => ({ ...current, subject: event.target.value }))}><option value="all">All</option>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</Select></Field>
                 <Field label="Priority"><Select value={filters.priority} onChange={(event) => setFilters((current) => ({ ...current, priority: event.target.value }))}><option value="all">All</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></Select></Field>
                 <Field label="Status"><Select value={filters.status} onChange={(event) => setFilters((current) => ({ ...current, status: event.target.value }))}><option value="all">All</option><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="overdue">Overdue</option></Select></Field>
@@ -163,7 +164,7 @@ export default function AssignmentsPage() {
                       <div key={assignment.id} className="rounded-2xl border border-border/70 p-4">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <p className="font-medium">{assignment.title}</p>
                               <Badge tone={assignment.derivedStatus === "completed" ? "success" : assignment.derivedStatus === "overdue" ? "danger" : "secondary"}>{assignment.derivedStatus.replace("_", " ")}</Badge>
                             </div>
@@ -173,10 +174,11 @@ export default function AssignmentsPage() {
                           <Badge tone={assignment.priority === "high" ? "danger" : assignment.priority === "medium" ? "warning" : "secondary"}>{assignment.priority}</Badge>
                         </div>
                         <div className="mt-4 flex flex-wrap gap-2">
-                          <Button variant="secondary" size="sm" onClick={() => void markComplete(assignment.id)} disabled={assignment.derivedStatus === "completed"} className="gap-2"><CheckCheck className="h-4 w-4" />Mark complete</Button>
+                          <Button variant="secondary" size="md" onClick={() => void markComplete(assignment.id)} disabled={assignment.derivedStatus === "completed"} className="gap-2"><CheckCheck className="h-4 w-4" />Mark complete</Button>
                           <Button
                             variant="outline"
-                            size="sm"
+                            size="icon"
+                            aria-label={`Edit ${assignment.title}`}
                             onClick={() => {
                               setEditingId(assignment.id);
                               setForm({
@@ -185,14 +187,14 @@ export default function AssignmentsPage() {
                                 description: assignment.description,
                                 due_date: assignment.due_date,
                                 priority: assignment.priority,
-                                status: assignment.status,
+                                status: assignment.status === "overdue" ? "pending" : assignment.status,
                                 estimated_minutes: assignment.estimated_minutes
                               });
                             }}
                           >
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button variant="outline" size="sm" onClick={() => void removeEntity("assignments", assignment.id)}><Trash2 className="h-4 w-4" /></Button>
+                          <Button variant="outline" size="icon" aria-label={`Delete ${assignment.title}`} onClick={() => void removeEntity("assignments", assignment.id)}><Trash2 className="h-4 w-4" /></Button>
                         </div>
                       </div>
                     );

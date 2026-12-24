@@ -1,6 +1,18 @@
-﻿import { addDays, eachDayOfInterval, endOfWeek, format, startOfWeek } from "date-fns";
+import { addDays, eachDayOfInterval, endOfWeek, format, startOfWeek } from "date-fns";
+import { toDateKey } from "@/lib/time";
 import type { Assignment, AttendanceRecord, Exam, PomodoroSession, Subject } from "@/types/entities";
 import { getAttendanceMetrics } from "@/lib/attendance";
+
+/** Minutes of completed focus work. Breaks are recorded as sessions too, but are not focus time. */
+export function sumFocusMinutes(sessions: PomodoroSession[]) {
+  return sessions
+    .filter((session) => !session.deleted_at && session.completed && session.session_type === "work")
+    .reduce((sum, session) => sum + session.duration_minutes, 0);
+}
+
+export function getFocusMinutesOn(sessions: PomodoroSession[], dateKey: string) {
+  return sumFocusMinutes(sessions.filter((session) => toDateKey(session.started_at) === dateKey));
+}
 
 export function getWeeklyProductivity(assignments: Assignment[], sessions: PomodoroSession[]) {
   const end = endOfWeek(new Date(), { weekStartsOn: 1 });
@@ -8,16 +20,13 @@ export function getWeeklyProductivity(assignments: Assignment[], sessions: Pomod
   return eachDayOfInterval({ start, end }).map((day) => {
     const key = format(day, "yyyy-MM-dd");
     const completedTasks = assignments.filter(
-      (assignment) => !assignment.deleted_at && assignment.status === "completed" && assignment.updated_at.startsWith(key)
+      (assignment) => !assignment.deleted_at && assignment.status === "completed" && toDateKey(assignment.updated_at) === key
     ).length;
-    const focusMinutes = sessions
-      .filter((session) => !session.deleted_at && session.completed && session.started_at.startsWith(key))
-      .reduce((sum, session) => sum + session.duration_minutes, 0);
 
     return {
       day: format(day, "EEE"),
       completedTasks,
-      focusMinutes
+      focusMinutes: getFocusMinutesOn(sessions, key)
     };
   });
 }
@@ -27,9 +36,7 @@ export function getSubjectProgress(subjects: Subject[], assignments: Assignment[
     const completedAssignments = assignments.filter(
       (assignment) => !assignment.deleted_at && assignment.subject_id === subject.id && assignment.status === "completed"
     ).length;
-    const focusMinutes = sessions
-      .filter((session) => !session.deleted_at && session.subject_id === subject.id && session.completed)
-      .reduce((sum, session) => sum + session.duration_minutes, 0);
+    const focusMinutes = sumFocusMinutes(sessions.filter((session) => session.subject_id === subject.id));
     return {
       subject: subject.name,
       completedAssignments,
@@ -50,10 +57,15 @@ export function getAttendanceChart(subjects: Subject[], records: AttendanceRecor
 }
 
 export function getWorkloadOverview(assignments: Assignment[], exams: Exam[]) {
-  const next14Days = Array.from({ length: 14 }, (_, index) => format(addDays(new Date(), index), "yyyy-MM-dd"));
-  return next14Days.map((date) => ({
-    date: format(new Date(date), "MMM d"),
-    assignments: assignments.filter((assignment) => !assignment.deleted_at && assignment.due_date === date).length,
-    exams: exams.filter((exam) => !exam.deleted_at && exam.exam_date === date).length
-  }));
+  return Array.from({ length: 14 }, (_, index) => {
+    const day = addDays(new Date(), index);
+    const date = format(day, "yyyy-MM-dd");
+    return {
+      date: format(day, "MMM d"),
+      assignments: assignments.filter(
+        (assignment) => !assignment.deleted_at && assignment.status !== "completed" && assignment.due_date === date
+      ).length,
+      exams: exams.filter((exam) => !exam.deleted_at && exam.exam_date === date).length
+    };
+  });
 }

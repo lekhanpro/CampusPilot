@@ -147,7 +147,7 @@ export default function ExamsPage() {
 
         <Card>
           <CardContent className="flex items-center gap-3 p-5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/12 text-primary"><AlarmClock className="h-5 w-5" /></div>
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/12 text-primary"><AlarmClock className="h-5 w-5" /></div>
             <div>
               <p className="font-medium">Revision-aware countdowns</p>
               <p className="text-sm text-muted-foreground">Use the AI planner to turn these exam dates and syllabus notes into concrete study blocks.</p>

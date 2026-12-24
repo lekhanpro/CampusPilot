@@ -1,10 +1,11 @@
-﻿"use client";
+"use client";
 
 import { useMemo } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/indexed-db";
 import { useAuth } from "@/hooks/use-auth";
 import { createDefaultPreferences } from "@/db/defaults";
+import { pickPreferences } from "@/services/local-store";
 
 export function useSubjects() {
   const { localUserId } = useAuth();
@@ -72,7 +73,9 @@ export function useExams() {
 export function usePreferences() {
   const { localUserId } = useAuth();
   return useLiveQuery(
-    async () => (await db.userPreferences.where("user_id").equals(localUserId).first()) ?? createDefaultPreferences(localUserId),
+    async () =>
+      pickPreferences(await db.userPreferences.where("user_id").equals(localUserId).toArray()) ??
+      createDefaultPreferences(localUserId),
     [localUserId],
     createDefaultPreferences(localUserId)
   );

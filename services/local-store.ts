@@ -1,151 +1,113 @@
+import type { Table } from "dexie";
 import { db } from "@/db/indexed-db";
 import { createDefaultPreferences } from "@/db/defaults";
 import { createId } from "@/lib/id";
 import { nowIso } from "@/lib/time";
-import { subjectSchema } from "@/lib/validation";
-import type {
-  Assignment,
-  AttendanceRecord,
-  ClassSession,
-  Exam,
-  Note,
-  PomodoroSession,
-  StudyPlan,
-  Subject,
-  SyncQueueItem,
-  UserPreference
-} from "@/types/entities";
-import { localTableMap, type SyncEntityKey } from "@/services/table-map";
-
-type EntityMap = {
-  subjects: Subject;
-  classSessions: ClassSession;
-  assignments: Assignment;
-  attendanceRecords: AttendanceRecord;
-  notes: Note;
-  pomodoroSessions: PomodoroSession;
-  exams: Exam;
-  studyPlans: StudyPlan;
-  userPreferences: UserPreference;
-};
+import type { SyncQueueItem, UserPreference } from "@/types/entities";
+import { isGuestId } from "@/services/identity";
+import { localTableMap, syncTables, type EntityMap, type SyncEntityKey, type SyncRow } from "@/services/table-map";
 
 function getTable<K extends SyncEntityKey>(entity: K) {
-  return localTableMap[entity] as any;
+  return localTableMap[entity] as unknown as Table<EntityMap[K], string>;
 }
 
-export async function listEntities<K extends SyncEntityKey>(entity: K, userId: string): Promise<EntityMap[K][]> {
-  return (await getTable(entity).where("user_id").equals(userId).toArray()).filter((item: { deleted_at?: string | null }) => !item.deleted_at) as EntityMap[K][];
-}
-
-export async function upsertEntity<K extends SyncEntityKey>(entity: K, value: EntityMap[K], queue = true) {
-  await getTable(entity).put(value);
-  if (queue) {
-    await enqueueSync({
-      id: createId("sync"),
-      entity,
-      operation: "upsert",
-      payload: value as Record<string, unknown>,
-      queued_at: nowIso(),
-      attempt_count: 0,
-      last_error: null
-    });
-  }
-  return value;
-}
-
-export async function removeEntity<K extends SyncEntityKey>(entity: K, id: string) {
-  const table = getTable(entity);
-  const existing = await table.get(id);
-  if (!existing) return;
-  const deleted = { ...existing, deleted_at: nowIso(), updated_at: nowIso() };
-  await table.put(deleted);
-  await enqueueSync({
+// Guest rows are only queued once they are adopted into an account.
+async function enqueueSync(entity: SyncEntityKey, operation: SyncQueueItem["operation"], row: SyncRow) {
+  if (isGuestId(row.user_id)) return;
+  await db.syncQueue.put({
     id: createId("sync"),
     entity,
-    operation: "delete",
-    payload: deleted as Record<string, unknown>,
+    operation,
+    payload: { ...row },
     queued_at: nowIso(),
     attempt_count: 0,
     last_error: null
   });
 }
 
-export async function enqueueSync(item: SyncQueueItem) {
-  await db.syncQueue.put(item);
+export async function upsertEntity<K extends SyncEntityKey>(entity: K, value: EntityMap[K]) {
+  const table = getTable(entity);
+  return db.transaction("rw", [table, db.syncQueue], async () => {
+    const existing = await table.get(value.id);
+    const row = existing ? { ...value, created_at: existing.created_at } : value;
+    await table.put(row);
+    await enqueueSync(entity, "upsert", row);
+    return row;
+  });
 }
 
-export async function getQueuedSyncItems() {
-  return db.syncQueue.orderBy("queued_at").toArray();
+export async function removeEntity<K extends SyncEntityKey>(entity: K, id: string) {
+  const table = getTable(entity);
+  await db.transaction("rw", [table, db.syncQueue], async () => {
+    const existing = await table.get(id);
+    if (!existing) return;
+    const now = nowIso();
+    const deleted = { ...existing, deleted_at: now, updated_at: now };
+    await table.put(deleted);
+    await enqueueSync(entity, "delete", deleted);
+  });
+}
+
+export async function getQueuedSyncItems(userId: string) {
+  const items = await db.syncQueue.orderBy("queued_at").toArray();
+  return items.filter((item) => item.payload.user_id === userId);
 }
 
 export async function clearSyncQueue(ids: string[]) {
   await db.syncQueue.bulkDelete(ids);
 }
 
-export async function updateQueueError(id: string, error: string) {
-  const item = await db.syncQueue.get(id);
-  if (!item) return;
-  await db.syncQueue.put({
-    ...item,
-    attempt_count: item.attempt_count + 1,
-    last_error: error
-  });
+export async function markQueueError(ids: string[], error: string) {
+  await db.syncQueue
+    .where("id")
+    .anyOf(ids)
+    .modify((item) => {
+      item.attempt_count += 1;
+      item.last_error = error;
+    });
+}
+
+function isEdited(preferences: UserPreference) {
+  return preferences.updated_at !== preferences.created_at;
+}
+
+/**
+ * Each device creates its own default preferences row, so an account can hold several.
+ * A row the user has edited always beats an untouched default; the newest edit wins.
+ */
+export function pickPreferences(rows: UserPreference[]): UserPreference | undefined {
+  return rows
+    .filter((row) => !row.deleted_at)
+    .sort((a, b) => Number(isEdited(b)) - Number(isEdited(a)) || b.updated_at.localeCompare(a.updated_at))[0];
 }
 
 export async function ensurePreferences(userId: string) {
-  const existing = await db.userPreferences.where("user_id").equals(userId).first();
-  if (existing) return existing;
-  const defaults = createDefaultPreferences(userId);
-  await db.userPreferences.put(defaults);
-  return defaults;
-}
-
-export async function adoptGuestData(oldUserId: string, newUserId: string) {
-  if (oldUserId === newUserId) return;
-
-  await db.transaction("rw", Object.values(localTableMap), async () => {
-    for (const [entity, table] of Object.entries(localTableMap)) {
-      const typedTable = table as any;
-      const items = await typedTable.where("user_id").equals(oldUserId).toArray();
-      if (!items.length) continue;
-      const updatedAt = nowIso();
-      await typedTable.bulkPut(
-        items.map((item: Record<string, unknown>) => ({
-          ...item,
-          user_id: newUserId,
-          updated_at: updatedAt
-        }))
-      );
-      for (const item of items) {
-        await enqueueSync({
-          id: createId("sync"),
-          entity: entity as SyncEntityKey,
-          operation: "upsert",
-          payload: {
-            ...item,
-            user_id: newUserId,
-            updated_at: updatedAt
-          },
-          queued_at: updatedAt,
-          attempt_count: 0,
-          last_error: null
-        });
-      }
-    }
+  await db.transaction("rw", db.userPreferences, async () => {
+    const count = await db.userPreferences.where("user_id").equals(userId).count();
+    if (count === 0) await db.userPreferences.put(createDefaultPreferences(userId));
   });
 }
 
-export function createSubjectDraft(userId: string): Subject {
-  const now = nowIso();
-  return subjectSchema.parse({
-    id: createId("subject"),
-    user_id: userId,
-    name: "",
-    teacher: "",
-    color: "#2563eb",
-    attendance_target: 75,
-    created_at: now,
-    updated_at: now,
-    deleted_at: null
+/** Moves everything a guest created into the account they just signed in to, and queues it for sync. */
+export async function adoptGuestData(guestId: string, userId: string) {
+  if (!isGuestId(guestId) || guestId === userId) return;
+
+  await db.transaction("rw", [...Object.values(localTableMap), db.syncQueue], async () => {
+    const updatedAt = nowIso();
+
+    for (const [entity, table] of syncTables()) {
+      const rows = await table.where("user_id").equals(guestId).toArray();
+      for (const row of rows) {
+        if (entity === "userPreferences" && !isEdited(row as UserPreference)) {
+          await table.delete(row.id);
+          continue;
+        }
+        const adopted = { ...row, user_id: userId, updated_at: updatedAt };
+        await table.put(adopted);
+        await enqueueSync(entity, adopted.deleted_at ? "delete" : "upsert", adopted);
+      }
+    }
+
+    await db.syncQueue.filter((item) => item.payload.user_id === guestId).delete();
   });
 }

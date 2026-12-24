@@ -23,12 +23,12 @@ export const SYNC_TABLES = [
   "userPreferences"
 ] as const;
 export const SUBJECT_COLORS = [
-  "#2563eb",
-  "#0f766e",
-  "#dc2626",
-  "#7c3aed",
-  "#ca8a04",
-  "#db2777",
-  "#ea580c",
-  "#0284c7"
+  { name: "Blue", value: "#2563eb" },
+  { name: "Teal", value: "#0f766e" },
+  { name: "Red", value: "#dc2626" },
+  { name: "Violet", value: "#7c3aed" },
+  { name: "Yellow", value: "#ca8a04" },
+  { name: "Pink", value: "#db2777" },
+  { name: "Orange", value: "#ea580c" },
+  { name: "Sky", value: "#0284c7" }
 ];

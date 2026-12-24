@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import { DEFAULT_ATTENDANCE_THRESHOLD, DEFAULT_POMODORO } from "@/lib/constants";
 
 export const syncOperationSchema = z.enum(["upsert", "delete"]);
@@ -98,39 +98,52 @@ export const studyPlanSchema = baseEntitySchema.extend({
   output_json: z.string()
 });
 
+export const entitySchemas = {
+  subjects: subjectSchema,
+  classSessions: classSessionSchema,
+  assignments: assignmentSchema,
+  attendanceRecords: attendanceRecordSchema,
+  notes: noteSchema,
+  pomodoroSessions: pomodoroSessionSchema,
+  exams: examSchema,
+  studyPlans: studyPlanSchema,
+  userPreferences: userPreferenceSchema
+} as const;
+
 export const syncQueueItemSchema = z.object({
   id: z.string(),
   entity: entityTypeSchema,
   operation: syncOperationSchema,
-  payload: z.record(z.any()),
+  payload: z.record(z.string(), z.unknown()),
   queued_at: z.string(),
   attempt_count: z.number().min(0).default(0),
   last_error: z.string().nullable().optional()
 });
 
+const dateKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const availableHoursSchema = z.number().min(1).max(16);
+
+const aiSnapshotSchema = z.object({
+  subjects: z.array(subjectSchema).max(100),
+  assignments: z.array(assignmentSchema).max(1000),
+  exams: z.array(examSchema).max(200),
+  classSessions: z.array(classSessionSchema).max(300),
+  preferences: userPreferenceSchema.nullable()
+});
+
 export const aiPlanInputSchema = z.object({
   mode: z.enum(["study_plan", "prioritization", "recovery"]),
-  availableHours: z.number().min(1).max(16),
-  weakSubjects: z.array(z.string()).default([]),
-  notes: z.string().default(""),
-  snapshot: z.object({
-    subjects: z.array(subjectSchema),
-    assignments: z.array(assignmentSchema),
-    exams: z.array(examSchema),
-    attendanceRecords: z.array(attendanceRecordSchema),
-    classSessions: z.array(classSessionSchema),
-    preferences: userPreferenceSchema.nullable()
+  date: dateKeySchema,
+  availableHours: availableHoursSchema,
+  weakSubjects: z.array(z.string().max(100)).max(20).default([]),
+  notes: z.string().max(4000).default(""),
+  snapshot: aiSnapshotSchema.extend({
+    attendanceRecords: z.array(attendanceRecordSchema).max(5000)
   })
 });
 
 export const aiDailyPlanInputSchema = z.object({
-  date: z.string(),
-  availableHours: z.number().min(1).max(16),
-  snapshot: z.object({
-    subjects: z.array(subjectSchema),
-    assignments: z.array(assignmentSchema),
-    exams: z.array(examSchema),
-    classSessions: z.array(classSessionSchema),
-    preferences: userPreferenceSchema.nullable()
-  })
+  date: dateKeySchema,
+  availableHours: availableHoursSchema,
+  snapshot: aiSnapshotSchema
 });

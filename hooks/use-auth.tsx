@@ -1,81 +1,80 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { User } from "firebase/auth";
-import { onIdTokenChanged, signOut as firebaseSignOut } from "firebase/auth";
+import { onAuthStateChanged, signOut as firebaseSignOut } from "firebase/auth";
 import { getFirebaseClientAuth } from "@/services/firebase-client";
 import { adoptGuestData, ensurePreferences } from "@/services/local-store";
-import { getLocalUserId, setLocalUserId } from "@/services/identity";
+import {
+  getLocalUserId,
+  isGuestId,
+  SERVER_USER_ID,
+  setLocalUserId,
+  startGuestWorkspace,
+  subscribeToLocalUserId
+} from "@/services/identity";
 
 type AuthContextValue = {
   user: User | null;
-  idToken: string | null;
-  loading: boolean;
+  /** False until the browser has told us whose local workspace to show. */
+  ready: boolean;
   localUserId: string;
   isGuest: boolean;
-  firebaseAvailable: boolean;
   signOut: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const firebaseAuth = getFirebaseClientAuth();
 
+async function openWorkspaceFor(user: User) {
+  const previous = getLocalUserId();
+  if (previous === user.uid) return;
+  // Another account's rows stay with that account; only guest data moves.
+  if (isGuestId(previous)) await adoptGuestData(previous, user.uid);
+  setLocalUserId(user.uid);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [idToken, setIdToken] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [localUserId, setLocalUserIdState] = useState("guest_boot");
+  const localUserId = useSyncExternalStore(subscribeToLocalUserId, getLocalUserId, () => SERVER_USER_ID);
+  const ready = localUserId !== SERVER_USER_ID;
 
   useEffect(() => {
-    const guestId = getLocalUserId();
-    setLocalUserIdState(guestId);
-    ensurePreferences(guestId).finally(() => undefined);
+    if (!ready) return;
+    ensurePreferences(localUserId).catch((error) => console.error("Could not create default preferences", error));
+  }, [localUserId, ready]);
 
-    if (!firebaseAuth) {
-      setLoading(false);
-      return;
-    }
-
-    const unsubscribe = onIdTokenChanged(firebaseAuth, async (nextUser) => {
+  useEffect(() => {
+    if (!firebaseAuth) return;
+    return onAuthStateChanged(firebaseAuth, (nextUser) => {
       setUser(nextUser);
-
       if (nextUser) {
-        const token = await nextUser.getIdToken();
-        setIdToken(token);
-        await adoptGuestData(getLocalUserId(), nextUser.uid);
-        setLocalUserId(nextUser.uid);
-        setLocalUserIdState(nextUser.uid);
-        await ensurePreferences(nextUser.uid);
-      } else {
-        setIdToken(null);
-        const guestIdFromStorage = getLocalUserId();
-        setLocalUserIdState(guestIdFromStorage);
+        openWorkspaceFor(nextUser).catch((error) => console.error("Could not move guest data into the account", error));
       }
-
-      setLoading(false);
     });
-
-    return () => {
-      unsubscribe();
-    };
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      idToken,
-      loading,
+      ready,
       localUserId,
       isGuest: !user,
-      firebaseAvailable: Boolean(firebaseAuth),
       signOut: async () => {
-        if (firebaseAuth) {
+        if (!firebaseAuth) return;
+        // Leave the account's workspace first so its data is not on screen, or adopted by the next sign-in.
+        const previous = getLocalUserId();
+        startGuestWorkspace();
+        try {
           await firebaseSignOut(firebaseAuth);
+        } catch (error) {
+          setLocalUserId(previous);
+          throw error;
         }
       }
     }),
-    [idToken, loading, localUserId, user]
+    [localUserId, ready, user]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -2,8 +2,13 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{collection}/{documentId} {
-      allow read, write: if request.auth != null && request.auth.uid == resource.data.user_id;
-      allow create: if request.auth != null && request.auth.uid == request.resource.data.user_id;
+      function owns(data) {
+        return request.auth != null && request.auth.uid == data.user_id;
+      }
+      allow read, delete: if owns(resource.data);
+      allow create: if owns(request.resource.data);
+      // Both sides are checked so that a document cannot be handed over to another user.
+      allow update: if owns(resource.data) && owns(request.resource.data);
     }
   }
 }

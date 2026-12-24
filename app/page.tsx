@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { ArrowRight, BarChart3, BrainCircuit, CalendarDays, Clock3, Download, NotebookPen, ShieldCheck } from "lucide-react";
-import { APP_DESCRIPTION, APP_NAME, GITHUB_DESCRIPTION } from "@/lib/constants";
-import { Button } from "@/components/ui/button";
+import { APP_DESCRIPTION, APP_NAME } from "@/lib/constants";
+import { ButtonLink } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 
 const features = [
@@ -18,11 +17,11 @@ export default function HomePage() {
         <header className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3">
           <div>
             <p className="text-lg font-semibold tracking-tight">{APP_NAME}</p>
-            <p className="mt-0.5 max-w-2xl text-xs text-muted-foreground">{GITHUB_DESCRIPTION}</p>
+            <p className="mt-0.5 hidden text-xs text-muted-foreground sm:block">Offline-first student workspace</p>
           </div>
           <div className="flex gap-2">
-            <Link href="/auth/login"><Button variant="ghost">Sign in</Button></Link>
-            <Link href="/dashboard"><Button>Open app</Button></Link>
+            <ButtonLink href="/auth/login" variant="ghost">Sign in</ButtonLink>
+            <ButtonLink href="/dashboard">Open app</ButtonLink>
           </div>
         </header>
 
@@ -38,15 +37,11 @@ export default function HomePage() {
               <p className="max-w-2xl text-base text-muted-foreground">{APP_DESCRIPTION}</p>
             </div>
             <div className="flex flex-wrap gap-3">
-              <Link href="/dashboard">
-                <Button size="lg" className="gap-2">
-                  Launch workspace
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
-              </Link>
-              <a href="#features">
-                <Button size="lg" variant="outline">Explore features</Button>
-              </a>
+              <ButtonLink href="/dashboard" size="lg" className="gap-2">
+                Launch workspace
+                <ArrowRight className="h-4 w-4" />
+              </ButtonLink>
+              <ButtonLink href="#features" size="lg" variant="outline">Explore features</ButtonLink>
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <Card className="bg-card">

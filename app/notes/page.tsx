@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useMemo, useState } from "react";
 import { Pencil, Search, Trash2 } from "lucide-react";
@@ -18,6 +18,7 @@ import { createId } from "@/lib/id";
 import { nowIso } from "@/lib/time";
 import { removeEntity, upsertEntity } from "@/services/local-store";
 
+const PREVIEW_LENGTH = 320;
 const emptyNote = { subject_id: "", title: "", content: "", tags: "" };
 
 export default function NotesPage() {
@@ -26,6 +27,7 @@ export default function NotesPage() {
   const subjects = useSubjects();
   const [form, setForm] = useState(emptyNote);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [subjectFilter, setSubjectFilter] = useState("all");
   const [tagFilter, setTagFilter] = useState("");
@@ -86,6 +88,7 @@ export default function NotesPage() {
                 <Field label="Tags"><Input value={form.tags} onChange={(event) => setForm((current) => ({ ...current, tags: event.target.value }))} placeholder="dbms, unit-3, revision" /></Field>
                 <Field label="Content"><Textarea value={form.content} onChange={(event) => setForm((current) => ({ ...current, content: event.target.value }))} className="min-h-52" /></Field>
                 <Button type="submit">{editingId ? "Update note" : "Save note"}</Button>
+                {editingId ? <Button variant="ghost" onClick={() => { setEditingId(null); setForm(emptyNote); }}>Cancel</Button> : null}
               </form>
             </CardContent>
           </Card>
@@ -122,7 +125,7 @@ export default function NotesPage() {
                       <div key={note.id} className="rounded-2xl border border-border/70 p-4">
                         <div className="flex items-start justify-between gap-3">
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <p className="font-medium">{note.title}</p>
                               {subject ? <Badge tone="secondary">{subject.name}</Badge> : null}
                             </div>
@@ -131,7 +134,8 @@ export default function NotesPage() {
                           <div className="flex gap-2">
                             <Button
                               variant="outline"
-                              size="sm"
+                              size="icon"
+                              aria-label={`Edit ${note.title}`}
                               onClick={() => {
                                 setEditingId(note.id);
                                 setForm({
@@ -144,10 +148,15 @@ export default function NotesPage() {
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>
-                            <Button variant="outline" size="sm" onClick={() => void removeEntity("notes", note.id)}><Trash2 className="h-4 w-4" /></Button>
+                            <Button variant="outline" size="icon" aria-label={`Delete ${note.title}`} onClick={() => void removeEntity("notes", note.id)}><Trash2 className="h-4 w-4" /></Button>
                           </div>
                         </div>
-                        <div className="mt-4 whitespace-pre-wrap text-sm text-muted-foreground">{note.content.slice(0, 320)}{note.content.length > 320 ? "..." : ""}</div>
+                        <div className="mt-4 whitespace-pre-wrap text-sm text-muted-foreground">{expandedId === note.id ? note.content : note.content.slice(0, PREVIEW_LENGTH)}{expandedId !== note.id && note.content.length > PREVIEW_LENGTH ? "..." : ""}</div>
+                        {note.content.length > PREVIEW_LENGTH ? (
+                          <Button variant="ghost" size="sm" className="-ml-3 mt-2" aria-expanded={expandedId === note.id} onClick={() => setExpandedId((current) => (current === note.id ? null : note.id))}>
+                            {expandedId === note.id ? "Show less" : "Show full note"}
+                          </Button>
+                        ) : null}
                         {note.tags.length ? <div className="mt-4 flex flex-wrap gap-2">{note.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}</div> : null}
                       </div>
                     );

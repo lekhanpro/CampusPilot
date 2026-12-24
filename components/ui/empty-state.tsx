@@ -1,23 +1,23 @@
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card";
+import { ButtonLink } from "@/components/ui/button";
+import { Card, CardContent, CardDescription } from "@/components/ui/card";
 
 export function EmptyState({
   title,
   description,
   actionLabel,
-  onAction
+  href
 }: {
   title: string;
   description: string;
   actionLabel?: string;
-  onAction?: () => void;
+  href?: React.ComponentProps<typeof ButtonLink>["href"];
 }) {
   return (
     <Card className="border-dashed bg-muted/35">
       <CardContent className="flex flex-col items-start gap-3 p-6">
-        <CardTitle>{title}</CardTitle>
+        <p className="font-semibold tracking-tight">{title}</p>
         <CardDescription>{description}</CardDescription>
-        {actionLabel && onAction ? <Button onClick={onAction}>{actionLabel}</Button> : null}
+        {actionLabel && href ? <ButtonLink href={href}>{actionLabel}</ButtonLink> : null}
       </CardContent>
     </Card>
   );

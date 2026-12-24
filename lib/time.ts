@@ -1,4 +1,4 @@
-﻿import {
+import {
   addDays,
   differenceInCalendarDays,
   endOfMonth,
@@ -23,6 +23,11 @@ export function formatTimeLabel(time24: string) {
 
 export function getTodayKey() {
   return format(new Date(), "yyyy-MM-dd");
+}
+
+/** Local calendar day of a stored UTC timestamp. */
+export function toDateKey(iso: string) {
+  return format(parseISO(iso), "yyyy-MM-dd");
 }
 
 export function getWeekRange(baseDate = new Date()) {

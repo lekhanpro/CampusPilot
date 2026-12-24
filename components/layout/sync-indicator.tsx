@@ -1,34 +1,28 @@
-﻿"use client";
+"use client";
 
-import { Cloud, CloudOff, RefreshCcw } from "lucide-react";
+import { Cloud, CloudAlert, CloudOff, HardDrive, RefreshCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { useSync } from "@/hooks/use-sync";
+import { useSync, type SyncStatus } from "@/hooks/use-sync";
+
+const states = {
+  local: { label: "Local", tone: "secondary", icon: HardDrive, hint: "Saved in this browser only. Sign in to sync." },
+  off: { label: "Sync off", tone: "secondary", icon: CloudOff, hint: "Cloud sync is disabled in settings." },
+  offline: { label: "Offline", tone: "warning", icon: CloudOff, hint: "Changes are saved in this browser." },
+  syncing: { label: "Syncing", tone: "secondary", icon: RefreshCcw, hint: "Syncing with your account." },
+  synced: { label: "Synced", tone: "success", icon: Cloud, hint: "Up to date with your account." },
+  error: { label: "Sync failed", tone: "danger", icon: CloudAlert, hint: "Changes are saved in this browser and will be retried." }
+} as const satisfies Record<SyncStatus, unknown>;
 
 export function SyncIndicator() {
-  const { status } = useSync();
-
-  if (status === "offline") {
-    return (
-      <Badge tone="warning" className="gap-1">
-        <CloudOff className="h-3.5 w-3.5" />
-        Offline
-      </Badge>
-    );
-  }
-
-  if (status === "syncing") {
-    return (
-      <Badge tone="secondary" className="gap-1">
-        <RefreshCcw className="h-3.5 w-3.5 animate-spin" />
-        Syncing
-      </Badge>
-    );
-  }
+  const { status, error } = useSync();
+  const { label, tone, icon: Icon, hint } = states[status];
 
   return (
-    <Badge tone="success" className="gap-1">
-      <Cloud className="h-3.5 w-3.5" />
-      Synced
-    </Badge>
+    <span role="status" title={error ? `${hint} (${error})` : hint}>
+      <Badge tone={tone} className="gap-1 whitespace-nowrap">
+        <Icon className={`h-3.5 w-3.5 ${status === "syncing" ? "motion-safe:animate-spin" : ""}`} aria-hidden="true" />
+        {label}
+      </Badge>
+    </span>
   );
 }

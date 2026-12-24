@@ -1,58 +1,92 @@
-const CACHE_NAME = "campuspilot-v2";
-const CORE_ASSETS = ["/", "/dashboard", "/manifest.webmanifest", "/icons/icon-192.svg", "/icons/icon-512.svg"];
+// Registered as /sw.js?v=<build>, so every deployment installs a fresh worker with its own cache.
+const CACHE_NAME = `campuspilot-${new URL(self.location.href).searchParams.get("v") ?? "dev"}`;
+const FALLBACK_PAGE = "/dashboard";
+const PAGES = [
+  "/",
+  "/dashboard",
+  "/timetable",
+  "/calendar",
+  "/assignments",
+  "/attendance",
+  "/notes",
+  "/pomodoro",
+  "/exams",
+  "/analytics",
+  "/ai-planner",
+  "/settings",
+  "/auth/login",
+  "/auth/signup"
+];
+const FILES = ["/manifest.webmanifest", "/icons/icon-192.svg", "/icons/icon-512.svg"];
+
+// The pages are static shells around local data, so caching each one together with
+// the scripts, styles and fonts it refers to is enough to open any of them offline.
+async function precache() {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll(FILES);
+
+  const assets = new Set();
+  await Promise.all(
+    PAGES.map(async (page) => {
+      const response = await fetch(page, { cache: "no-cache" });
+      if (!response.ok) throw new Error(`${page} answered ${response.status}`);
+      const html = await response.clone().text();
+      for (const [path] of html.matchAll(/\/_next\/static\/[\w\-./~%]+\.(?:js|css|woff2)/g)) assets.add(path);
+      await cache.put(page, response);
+    })
+  );
+  await cache.addAll(assets);
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)));
   self.skipWaiting();
+  event.waitUntil(precache());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-function shouldUseNetworkFirst(request) {
-  const url = new URL(request.url);
-  if (request.mode === "navigate") return true;
-  if (url.origin !== self.location.origin) return false;
-  if (url.pathname.startsWith("/_next/")) return true;
-  if (request.destination === "script" || request.destination === "style") return true;
-  return false;
+async function fetchAndStore(request, key = request) {
+  const response = await fetch(request);
+  if (response.ok && !response.redirected) {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(key, response.clone());
+  }
+  return response;
+}
+
+async function pageFromNetwork(request, pathname) {
+  try {
+    return await fetchAndStore(request, pathname);
+  } catch (error) {
+    const cached = (await caches.match(pathname)) ?? (await caches.match(FALLBACK_PAGE));
+    if (cached) return cached;
+    throw error;
+  }
 }
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
+  const url = new URL(request.url);
 
-  if (shouldUseNetworkFirst(request)) {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          return cached || (request.mode === "navigate" ? caches.match("/dashboard") : Response.error());
-        })
-    );
+  // Never store API answers, sign-in traffic, or the router's own data requests.
+  // When the last kind fails offline, the router falls back to a normal page load.
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/") || request.headers.has("RSC")) return;
+
+  if (request.mode === "navigate") {
+    event.respondWith(pageFromNetwork(request, url.pathname));
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          return response;
-        })
-        .catch(() => cached);
-
-      return cached || networkFetch;
-    })
-  );
+  // Everything else the app loads is either content-hashed or listed in FILES.
+  if (url.pathname.startsWith("/_next/static/") || FILES.includes(url.pathname)) {
+    event.respondWith(caches.match(request).then((cached) => cached ?? fetchAndStore(request)));
+  }
 });

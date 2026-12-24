@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useMemo, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
@@ -12,20 +12,21 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useAuth } from "@/hooks/use-auth";
-import { useClassSessions, useSubjects } from "@/hooks/use-app-data";
+import { useClassSessions, usePreferences, useSubjects } from "@/hooks/use-app-data";
 import { SUBJECT_COLORS } from "@/lib/constants";
 import { createId } from "@/lib/id";
 import { formatTimeLabel, nowIso } from "@/lib/time";
 import { getTodaySessions, weekDayLabels } from "@/lib/schedule";
 import { removeEntity, upsertEntity } from "@/services/local-store";
 
-const emptySubject = { name: "", teacher: "", color: SUBJECT_COLORS[0], attendance_target: 75 };
+const emptySubject = { name: "", teacher: "", color: SUBJECT_COLORS[0].value, attendance_target: null as number | null };
 const emptySession = { subject_id: "", day_of_week: 1, start_time: "09:00", end_time: "10:00", room: "" };
 
 export default function TimetablePage() {
   const { localUserId } = useAuth();
   const subjects = useSubjects();
   const sessions = useClassSessions();
+  const preferences = usePreferences();
   const [subjectForm, setSubjectForm] = useState(emptySubject);
   const [sessionForm, setSessionForm] = useState(emptySession);
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
@@ -49,7 +50,8 @@ export default function TimetablePage() {
       created_at: now,
       updated_at: now,
       deleted_at: null,
-      ...subjectForm
+      ...subjectForm,
+      attendance_target: subjectForm.attendance_target ?? preferences.attendance_threshold
     });
     setEditingSubjectId(null);
     setSubjectForm(emptySubject);
@@ -70,6 +72,7 @@ export default function TimetablePage() {
     setSessionForm(emptySession);
   };
 
+  const endsBeforeStart = Boolean(sessionForm.start_time && sessionForm.end_time) && sessionForm.end_time <= sessionForm.start_time;
   const todayAgenda = getTodaySessions(sessions);
 
   return (
@@ -91,22 +94,26 @@ export default function TimetablePage() {
                   <Field label="Subject name"><Input value={subjectForm.name} onChange={(event) => setSubjectForm((current) => ({ ...current, name: event.target.value }))} required /></Field>
                   <Field label="Teacher"><Input value={subjectForm.teacher} onChange={(event) => setSubjectForm((current) => ({ ...current, teacher: event.target.value }))} /></Field>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Color">
+                    <fieldset className="grid content-start gap-2">
+                      <legend className="mb-2 text-xs font-medium uppercase tracking-[0.08em] text-muted-foreground">Color</legend>
                       <div className="flex flex-wrap gap-2">
-                        {SUBJECT_COLORS.map((color) => (
+                        {SUBJECT_COLORS.map(({ name, value }) => (
                           <button
-                            key={color}
+                            key={value}
                             type="button"
-                            className={`h-9 w-9 rounded-full border-2 ${subjectForm.color === color ? "border-foreground" : "border-transparent"}`}
-                            style={{ backgroundColor: color }}
-                            onClick={() => setSubjectForm((current) => ({ ...current, color }))}
+                            aria-label={name}
+                            aria-pressed={subjectForm.color === value}
+                            className={`h-9 w-9 rounded-full border-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${subjectForm.color === value ? "border-foreground" : "border-transparent"}`}
+                            style={{ backgroundColor: value }}
+                            onClick={() => setSubjectForm((current) => ({ ...current, color: value }))}
                           />
                         ))}
                       </div>
-                    </Field>
-                    <Field label="Attendance target %"><Input type="number" min={50} max={100} value={subjectForm.attendance_target} onChange={(event) => setSubjectForm((current) => ({ ...current, attendance_target: Number(event.target.value) }))} /></Field>
+                    </fieldset>
+                    <Field label="Attendance target %"><Input type="number" min={50} max={100} value={subjectForm.attendance_target ?? ""} placeholder={String(preferences.attendance_threshold)} onChange={(event) => setSubjectForm((current) => ({ ...current, attendance_target: event.target.value ? Number(event.target.value) : null }))} /></Field>
                   </div>
                   <Button type="submit">{editingSubjectId ? "Update subject" : "Save subject"}</Button>
+                  {editingSubjectId ? <Button variant="ghost" onClick={() => { setEditingSubjectId(null); setSubjectForm(emptySubject); }}>Cancel</Button> : null}
                 </form>
               </CardContent>
             </Card>
@@ -135,10 +142,12 @@ export default function TimetablePage() {
                     <Field label="Room"><Input value={sessionForm.room} onChange={(event) => setSessionForm((current) => ({ ...current, room: event.target.value }))} /></Field>
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Start time"><Input type="time" value={sessionForm.start_time} onChange={(event) => setSessionForm((current) => ({ ...current, start_time: event.target.value }))} /></Field>
-                    <Field label="End time"><Input type="time" value={sessionForm.end_time} onChange={(event) => setSessionForm((current) => ({ ...current, end_time: event.target.value }))} /></Field>
+                    <Field label="Start time"><Input type="time" value={sessionForm.start_time} onChange={(event) => setSessionForm((current) => ({ ...current, start_time: event.target.value }))} required /></Field>
+                    <Field label="End time"><Input type="time" value={sessionForm.end_time} onChange={(event) => setSessionForm((current) => ({ ...current, end_time: event.target.value }))} required aria-invalid={endsBeforeStart} /></Field>
                   </div>
-                  <Button type="submit" disabled={!sessionForm.subject_id}>{editingSessionId ? "Update session" : "Save session"}</Button>
+                  {endsBeforeStart ? <p role="alert" className="text-sm text-destructive">The class has to end after it starts.</p> : null}
+                  <Button type="submit" disabled={!sessionForm.subject_id || endsBeforeStart}>{editingSessionId ? "Update session" : "Save session"}</Button>
+                  {editingSessionId ? <Button variant="ghost" onClick={() => { setEditingSessionId(null); setSessionForm(emptySession); }}>Cancel</Button> : null}
                 </form>
               </CardContent>
             </Card>
@@ -168,7 +177,7 @@ export default function TimetablePage() {
                             </div>
                             <p className="mt-1 text-sm text-muted-foreground">{formatTimeLabel(session.start_time)} - {formatTimeLabel(session.end_time)} {session.room ? `• ${session.room}` : ""}</p>
                           </div>
-                          <Badge tone="secondary">{subject?.teacher || "Teacher"}</Badge>
+                          {subject?.teacher ? <Badge tone="secondary">{subject.teacher}</Badge> : null}
                         </div>
                       </div>
                     );
@@ -192,7 +201,7 @@ export default function TimetablePage() {
                     <div key={day.label} className="space-y-3 rounded-2xl border border-border/70 p-4">
                       <div className="flex items-center justify-between">
                         <h3 className="font-medium">{day.label}</h3>
-                        <Badge tone="secondary">{day.sessions.length} sessions</Badge>
+                        <Badge tone="secondary">{day.sessions.length} {day.sessions.length === 1 ? "session" : "sessions"}</Badge>
                       </div>
                       {day.sessions.length === 0 ? (
                         <p className="text-sm text-muted-foreground">No sessions.</p>
@@ -211,7 +220,8 @@ export default function TimetablePage() {
                               <div className="flex gap-2">
                                 <Button
                                   variant="outline"
-                                  size="sm"
+                                  size="icon"
+                                  aria-label={`Edit ${subject?.name ?? "class"} on ${day.label} at ${session.start_time}`}
                                   onClick={() => {
                                     setEditingSessionId(session.id);
                                     setSessionForm({
@@ -225,7 +235,7 @@ export default function TimetablePage() {
                                 >
                                   <Pencil className="h-4 w-4" />
                                 </Button>
-                                <Button variant="outline" size="sm" onClick={() => void removeEntity("classSessions", session.id)}>
+                                <Button variant="outline" size="icon" aria-label={`Delete ${subject?.name ?? "class"} on ${day.label} at ${session.start_time}`} onClick={() => void removeEntity("classSessions", session.id)}>
                                   <Trash2 className="h-4 w-4" />
                                 </Button>
                               </div>
@@ -262,7 +272,8 @@ export default function TimetablePage() {
                       <div className="flex gap-2">
                         <Button
                           variant="outline"
-                          size="sm"
+                          size="icon"
+                          aria-label={`Edit ${subject.name}`}
                           onClick={() => {
                             setEditingSubjectId(subject.id);
                             setSubjectForm({
@@ -275,7 +286,7 @@ export default function TimetablePage() {
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        <Button variant="outline" size="sm" onClick={() => void removeEntity("subjects", subject.id)}>
+                        <Button variant="outline" size="icon" aria-label={`Delete ${subject.name}`} onClick={() => void removeEntity("subjects", subject.id)}>
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>

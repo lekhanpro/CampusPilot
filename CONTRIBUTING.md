@@ -12,6 +12,7 @@ Thanks for contributing.
 ```bash
 npm run typecheck
 npm run lint
+npm test
 npm run build
 ```
 
@@ -27,7 +28,7 @@ Use clear conventional-style commit messages when possible, for example:
 ## Pull Request Checklist
 
 - [ ] Change is focused and backward-safe
-- [ ] Types, lint, and build pass locally
+- [ ] Types, lint, tests, and build pass locally
 - [ ] No secrets in code or config
 - [ ] Docs updated when behavior/config changed
 - [ ] UI changes include screenshots or video
